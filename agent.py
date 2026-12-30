@@ -1,4 +1,4 @@
-﻿import os, anthropic
+import os, anthropic
 from tools import TOOLS_SCHEMA, dispatch
 from aru_hook import verify
 MAX_RETRIES = 3
@@ -30,7 +30,7 @@ def run(task):
             for block in response.content:
                 if block.type != "tool_use": continue
                 call = {"id": block.id, "name": block.name, "input": block.input}
-                approved, reason = verify(call)
+                approved, reason = verify(call, user_instruction=task)
                 step = {"tool": block.name, "input": block.input, "approved": approved, "reason": reason}
                 if approved:
                     try:

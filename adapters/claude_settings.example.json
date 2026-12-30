@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python C:\\Users\\moh-h\\agent_runtime\\adapters\\claude_prompt_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python C:\\Users\\moh-h\\agent_runtime\\adapters\\claude_pretool_hook.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

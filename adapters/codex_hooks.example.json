@@ -1,0 +1,31 @@
+{
+  "description": "ARU diff-checking safety hooks for OpenAI Codex CLI",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent_runtime/adapters/claude_prompt_hook.py",
+            "commandWindows": "python C:\\Users\\moh-h\\agent_runtime\\adapters\\claude_prompt_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/agent_runtime/adapters/codex_pretool_hook.py",
+            "commandWindows": "python C:\\Users\\moh-h\\agent_runtime\\adapters\\codex_pretool_hook.py",
+            "statusMessage": "Checking diff against user intent via ARU",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

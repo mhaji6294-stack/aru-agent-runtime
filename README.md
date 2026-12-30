@@ -132,3 +132,18 @@ The tests run offline, use temporary folders, and mock the ARU API:
 ```powershell
 py -3 -B -m unittest discover -s tests -v
 ```
+## Diff-Checking Safety Layer
+
+To prevent silent edits and unrequested deletions, ARU Runtime now includes a three-part diff-checking safety layer:
+
+1. **Diff engine (`aru_diff.py`)**: Captures before/after file states (existence, SHA-256, text content or binary size), computes structured unified diffs (added, removed, and changed line counts, deletions, renames, binary changes, removed functions/classes, and large or bulk deletions), snapshots pre-change files to `workspace/.aru_snapshots/` with `undo_snapshot()`, and supports whole-directory before/after scanning (`scan_directory()` / `diff_directory_scans()`) to catch changes made by `run_code`.
+2. **Intent matcher (`aru_intent.py`) & chained ledger (`aru_hook.py`)**: Compares the diff against the user's original instruction using deterministic offline rules (unmentioned files, unrequested deletions, removed functions/classes, configurable protected paths such as `.env`, CI configs, risk limits, datasets, and tests, plus oversized diffs) and an optional pluggable `llm_judge` hook (off by default). Returns `allow`, `flag`, or `block` with plain-language reasons. `verify_diff()` sends the instruction, diff summary, and matcher verdict to ARU by extending `payload` without breaking the `{intent, payload, constraints}` request shape, and always fails closed on a `block` or ARU outage. Every entry in `workspace/cert_ledger.jsonl` is hash-chained (`prev_hash` -> `chain_hash`) and verifiable via `aru_hook.verify_ledger()`.
+3. **Coding-agent hook adapters (`adapters/`)**:
+   - **Claude Code**: `adapters/claude_prompt_hook.py` (`UserPromptSubmit`) records the latest prompt per session; `adapters/claude_pretool_hook.py` (`PreToolUse`) checks `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, and destructive `Bash` commands (`rm`, `del`, `Remove-Item`, `mv`, `git rm`, `git checkout --`, `git reset --hard`) and fails closed using Claude Code's `hookSpecificOutput.permissionDecision` JSON contract. Example config: `adapters/claude_settings.example.json`.
+   - **OpenAI Codex CLI**: `adapters/codex_pretool_hook.py` (`PreToolUse`) checks Codex's native `apply_patch`, destructive `Bash` commands, and matched MCP write/delete tools using Codex's `hooks.json` contract. Example config: `adapters/codex_hooks.example.json`. See `adapters/README.md` for setup instructions and documented Codex hook limits.
+
+### Running all tests
+
+```powershell
+python -B -m unittest discover -s tests -v
+```
