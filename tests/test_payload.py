@@ -145,7 +145,8 @@ class PayloadTests(unittest.TestCase):
         self.assertFalse(self.sent()["payload"]["truncated"])
 
     def test_approval_logic_unchanged(self):
-        for status, expected in [("CERTIFIED", True), ("REFINED", True), ("REJECTED", False)]:
+        # REFINED is no longer approval by default (see ARU_ACCEPT_REFINED).
+        for status, expected in [("CERTIFIED", True), ("REFINED", False), ("REJECTED", False)]:
             self.post.return_value = response(status)
             with self.subTest(status=status):
                 self.assertEqual(self.verify("read_file", path="a.txt")[1][0], expected)

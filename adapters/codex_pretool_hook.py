@@ -187,7 +187,7 @@ def main() -> int:
         )
 
         if not approved:
-            emit_pretool_decision("deny", f"ARU denied Codex {tool_name}: {reason}")
+            emit_pretool_decision("deny", f"ARU denied Codex {tool_name} [{details.get('outcome') or 'denied'}]: {reason}")
             return 0
 
         if os.environ.get("ARU_AUTO_SNAPSHOT", "1") != "0":
@@ -201,7 +201,11 @@ def main() -> int:
 
         extra_ctx = ""
         match_info = details.get("match") or {}
-        if match_info.get("verdict") == "flag":
+        if details.get("outcome") == "server_skipped":
+            extra_ctx = "Approved by local ARU checks only; ARU server skipped (ARU_SERVER_MODE=off)."
+        elif details.get("server") and details["server"].get("kind") not in (None, "approved"):
+            extra_ctx = "Approved by local ARU checks; ARU server did not confirm (advisory mode): " + str(details["server"].get("reason"))
+        elif match_info.get("verdict") == "flag":
             extra_ctx = "ARU matcher flagged warnings (approved by ARU): " + "; ".join(match_info.get("reasons", []))
 
         emit_pretool_decision(

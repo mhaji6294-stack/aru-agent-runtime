@@ -147,3 +147,57 @@ To prevent silent edits and unrequested deletions, ARU Runtime now includes a th
 ```powershell
 python -B -m unittest discover -s tests -v
 ```
+
+## Client fixes: local checks decide first, the ARU server is a second opinion
+
+### What the live server test showed
+
+A live test against `https://aru-runtime.com/api/v1/certify` found:
+
+- Answers take about 9-15 seconds, so the old 15-second timeout made 3 of 5 checks time out.
+- `aru-runtime.com` resolves to two addresses. One works; the other drops TLS handshakes, so calls failed at random.
+- A real rejection comes back as HTTP 500 with `status: FAILED` and `certification.status: REJECTED`. The old client called `raise_for_status()` first and reported "ARU unreachable", losing the server's reason.
+- The server sometimes returns `certification.status: REFINED` (once with top-level `PARTIAL`). REFINED is no longer treated as approval by default.
+- `verify()` did not write ledger entries for timeouts or for the HTTP 500 rejection.
+- The server does not really judge whether an action is safe. It generates its own answer (for example about crypto prices) and certifies that answer against the constraints. It has invented diffs and claimed writes happened.
+
+Because of this, the **local deterministic checks are now the primary gate**, and the ARU server is only a second opinion.
+
+### Order of checks
+
+1. **Local checks** (offline, no network): the intent matcher (diff vs. the user's instruction, protected paths) plus a new content-risk scanner (`aru_risk.py`).
+   - Local **block**: always denied, no network call.
+   - Local **flag**: denied by default. Set `ARU_FLAG_POLICY=ask-server` to let the server decide flagged actions.
+   - Local **allow**: goes to the ARU server as a second opinion (depending on `ARU_SERVER_MODE`).
+2. **ARU server** (second opinion), with timeout, one retry, and failover to the other resolved IP.
+
+The content-risk scanner looks at code being written or run and reports plain-language reasons. It blocks: reading environment variables together with network sends, deleting files in Documents/Desktop/home or outside the workspace, decoding hidden (base64/encoded) data and executing it, and reading credential or wallet locations (`.ssh`, `.aws`, browser profiles, wallet files). It flags: network calls to external hosts and starting other programs (`subprocess`, `os.system`). It is a pattern check, not a guarantee.
+
+For the built-in agent, a missing user instruction on its own is not treated as a flag (the agent does not always pass the task text). Set `ARU_REQUIRE_INSTRUCTION=1` to flag it. The Claude Code and Codex adapters always treat a missing instruction as a flag.
+
+### Approval rule
+
+The server approves only when the top-level `status` is `SUCCESS` **and** `certification.status` is `CERTIFIED`, with no hard failures. `REFINED` counts only if `ARU_ACCEPT_REFINED=1`. `PARTIAL` and anything else deny. An HTTP 500 with `FAILED`/`REJECTED` is recorded as a rejection with the server's reason (`certification.output`, `error`, `constraintReport.hardFailures`), not as "unreachable".
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ARU_TIMEOUT` | `60` | Seconds to wait for the ARU server per attempt. |
+| `ARU_RETRIES` | `1` | Extra attempts after a connection, TLS or timeout error. On connection/TLS errors the retry goes to the other resolved IP. TLS verification and the hostname are always kept. |
+| `ARU_RETRY_BACKOFF` | `0.5` | Seconds before the first retry (doubles per retry). |
+| `ARU_ACCEPT_REFINED` | `0` | Set `1` to accept `SUCCESS` + `REFINED` as approval. |
+| `ARU_FLAG_POLICY` | `deny` | `deny` or `ask-server`. What to do when local checks flag an action. |
+| `ARU_SERVER_MODE` | `required` | `required`: server denial, timeout or unreachable means deny (fail closed). `advisory`: server errors are logged but do not block a local allow; an explicit server rejection still blocks. `off`: the server is not called; the ledger records the skip. |
+| `ARU_REQUIRE_INSTRUCTION` | `0` | Set `1` so the built-in agent flags writes that have no user instruction. |
+| `ARU_API_URL`, `ARU_API_KEY` | | ARU endpoint and key. |
+
+### Ledger
+
+Both `verify()` and `verify_diff()` now write a hash-chained ledger entry for every outcome: `approved`, `rejected`, `timeout`, `unreachable`, `server_error`, `local_block`, `local_flag`, `server_skipped` (and `no_api_key`). Each entry records the local verdict, content-risk findings, server mode, and the server's statuses. Check the chain with `aru_hook.verify_ledger()`.
+
+### Recommended mode
+
+Keep the defaults: `ARU_SERVER_MODE=required`, `ARU_FLAG_POLICY=deny`, `ARU_TIMEOUT=60`. The local checks catch unrequested edits, deletions, protected files and dangerous code. The server adds a second opinion, and if it is down or slow the action is refused rather than allowed. Use `advisory` only if server outages block too much legitimate work, and `off` only for offline testing.
+
+The CrewAI wrapper (`aru_crewai.py`) still uses the old direct server call and is not covered by these changes.
