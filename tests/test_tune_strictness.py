@@ -340,5 +340,23 @@ class UserFolderDeleteTests(Base):
         self.assertEqual(r.verdict, "block")
 
 
+class FolderMoveTests(Base):
+    def test_folder_move_checks_protected_files_inside(self):
+        self.put("config/__init__.py", "")
+        rep = parse_bash_file_ops("mkdir -p shop && git mv app.py shop/app.py && git mv config shop/config", self.root)
+        self.assertIsNotNone(rep)
+        paths = sorted(f.rel_path for f in rep.files)
+        self.assertIn("shop/config/risk.py", paths)
+        self.assertEqual(self.verdict("Reorganize the project.", rep), "block")
+
+    def test_folder_move_of_unprotected_folder_allowed_when_reorganizing(self):
+        os.makedirs(os.path.join(self.root, "lib"), exist_ok=True)
+        self.put("lib/util.py", "X = 1\n")
+        rep = parse_bash_file_ops("git mv lib shop/lib", self.root)
+        self.assertEqual([f.rel_path for f in rep.files], ["shop/lib/util.py"])
+        self.assertEqual(self.verdict("Reorganize the project.", rep), "allow")
+        self.assertEqual(self.verdict("Fix the typo in app.py's docstring.", rep), "flag")
+
+
 if __name__ == "__main__":
     unittest.main()
