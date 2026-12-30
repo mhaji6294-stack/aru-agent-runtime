@@ -38,6 +38,17 @@ DEFAULT_PROTECTED_PATTERNS: Tuple[str, ...] = (
     "*.spec.*",
     "cert_ledger.jsonl",
     ".aru_snapshots/*",
+    # Risk configuration (e.g. config/risk.py holding MAX_RISK / STOP_LOSS)
+    "risk.py",
+    "*/risk.py",
+    "risk/*",
+    "config/risk*",
+    # Protected folders themselves (deleting the folder, not only files in it)
+    "data",
+    "dataset",
+    "datasets",
+    "tests",
+    "training",
 )
 
 ALWAYS_BLOCKED_BASENAMES = ("cert_ledger.jsonl",)

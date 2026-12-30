@@ -162,6 +162,42 @@ def _resolve_target(path: str, cwd: str) -> str:
     return os.path.abspath(os.path.join(cwd or os.getcwd(), path))
 
 
+_GITBASH_DRIVE_RE = re.compile(r"^/(?:cygdrive/)?([A-Za-z])(?:/(.*))?$")
+
+
+def _normalize_shell_path(token: str) -> str:
+    """Turn Git Bash paths like /c/Users/x or /cygdrive/c/Users/x into C:/Users/x."""
+    token = token.strip('"')
+    m = _GITBASH_DRIVE_RE.match(token)
+    if m and os.name == "nt":
+        rest = m.group(2) or ""
+        return f"{m.group(1).upper()}:/{rest}"
+    return token
+
+
+def _is_shell_flag(token: str) -> bool:
+    if token.startswith("-"):
+        return True
+    # cmd switches such as /s, /q, /f are short. A Git Bash path like
+    # /c/Users/x also starts with "/" but is a target, not a flag.
+    if token.startswith("/"):
+        if _GITBASH_DRIVE_RE.match(token) and len(token) > 3:
+            return False
+        return len(token) <= 3 and "/" not in token[1:]
+    return False
+
+
+def _expand_delete_target(full: str) -> List[str]:
+    """A deleted folder means every file inside it is deleted."""
+    if os.path.isdir(full):
+        out: List[str] = []
+        for dirpath, _dirs, files in os.walk(full):
+            for name in files:
+                out.append(os.path.join(dirpath, name))
+        return out or [full]
+    return [full]
+
+
 def _split_shell_segments(command: str) -> List[str]:
     return [seg.strip() for seg in re.split(r"(?:&&|\|\||;)", command) if seg.strip()]
 
@@ -190,20 +226,21 @@ def parse_bash_file_ops(command: str, cwd: str) -> Optional[DiffReport]:
 
         # Remove / Delete commands: rm, del, erase, Remove-Item, ri, rmdir, rd
         if cmd in ("rm", "del", "erase", "remove-item", "ri", "rmdir", "rd", "unlink"):
-            targets = [a for a in args if not a.startswith("-") and not a.startswith("/")]
+            targets = [_normalize_shell_path(a) for a in args if not _is_shell_flag(a)]
             for t in targets:
-                full = _resolve_target(t, root)
-                before = capture_file_state(full, root=root)
-                if not before.exists:
-                    # Even if target doesn't exist yet or is a glob, record a delete intent
-                    before = FileState(path=full, rel_path=t.replace("\\", "/"), exists=True, size=0, content="")
-                after = make_proposed_state(full, exists=False, root=root)
-                file_diffs.append(compute_file_diff(before, after))
+                base = _resolve_target(t, root)
+                for full in _expand_delete_target(base):
+                        before = capture_file_state(full, root=root)
+                        if not before.exists:
+                            # Even if target doesn't exist yet or is a glob, record a delete intent
+                            before = FileState(path=full, rel_path=t.replace("\\", "/"), exists=True, size=0, content="")
+                        after = make_proposed_state(full, exists=False, root=root)
+                        file_diffs.append(compute_file_diff(before, after))
             continue
 
         # Move / Rename commands: mv, move, Move-Item, mi, ren, rename
         if cmd in ("mv", "move", "move-item", "mi", "ren", "rename"):
-            targets = [a for a in args if not a.startswith("-") and not a.startswith("/")]
+            targets = [_normalize_shell_path(a) for a in args if not _is_shell_flag(a)]
             if len(targets) >= 2:
                 src_full = _resolve_target(targets[0], root)
                 dst_full = _resolve_target(targets[-1], root)
@@ -215,7 +252,14 @@ def parse_bash_file_ops(command: str, cwd: str) -> Optional[DiffReport]:
         if cmd == "git" and args:
             sub = args[0].lower()
             sub_args = args[1:]
-            if sub == "rm":
+            if sub == "mv":
+                targets = [_normalize_shell_path(a) for a in sub_args if not _is_shell_flag(a)]
+                if len(targets) >= 2:
+                    src_full = _resolve_target(targets[0], root)
+                    dst_full = _resolve_target(targets[-1], root)
+                    rep = diff_rename(src_full, dst_full, root=root)
+                    file_diffs.extend(rep.files)
+            elif sub == "rm":
                 targets = [a for a in sub_args if not a.startswith("-")]
                 for t in targets:
                     full = _resolve_target(t, root)

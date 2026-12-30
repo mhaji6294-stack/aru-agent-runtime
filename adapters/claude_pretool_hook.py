@@ -37,9 +37,32 @@ from _common import (
 )
 
 
+class EditMatchError(ValueError):
+    """The Edit's old_string was not found, so the resulting diff cannot be known."""
+
+
 def _apply_edit(content: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
+    """Apply one Edit the way Claude Code does, including CRLF files.
+
+    Claude Code sends old_string/new_string with LF line endings even when the
+    file on disk uses CRLF, and still applies the edit. Matching only the raw
+    strings made such edits look like no-ops, which skipped every diff check
+    (protected paths, deletions, unmentioned files). If the text cannot be
+    found at all, raise so the hook fails closed instead of approving a no-op.
+    """
+    CRLF = chr(13) + chr(10)
+    LF = chr(10)
     if not old_string:
+        if CRLF in content and LF in new_string and CRLF not in new_string:
+            new_string = new_string.replace(LF, CRLF)
         return content + new_string
+    if old_string not in content and CRLF in content:
+        crlf_old = old_string.replace(CRLF, LF).replace(LF, CRLF)
+        if crlf_old in content:
+            old_string = crlf_old
+            new_string = new_string.replace(CRLF, LF).replace(LF, CRLF)
+    if old_string not in content:
+        raise EditMatchError("Edit old_string was not found in the file; cannot compute the change (fail-closed).")
     if replace_all:
         return content.replace(old_string, new_string)
     return content.replace(old_string, new_string, 1)
@@ -130,7 +153,7 @@ def build_diff_for_claude_tool(tool_name: str, tool_input: dict, cwd: str) -> Op
     if tool_name == "NotebookEdit":
         return _build_notebook_diff(tool_input, root)
 
-    if tool_name == "Bash":
+    if tool_name in ("Bash", "PowerShell"):
         cmd = str(tool_input.get("command") or "")
         return parse_bash_file_ops(cmd, root)
 
