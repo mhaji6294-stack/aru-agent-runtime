@@ -202,6 +202,24 @@ def _split_shell_segments(command: str) -> List[str]:
     return [seg.strip() for seg in re.split(r"(?:&&|\|\||;)", command) if seg.strip()]
 
 
+
+def _rename_diffs(src_full: str, dst_full: str, root: str) -> List[FileDiff]:
+    """Diff for a move. Moving a folder is recorded as a rename of every file in it,
+    so protected files inside a moved folder are still checked."""
+    if os.path.isdir(src_full):
+        if os.path.isdir(dst_full):
+            dst_full = os.path.join(dst_full, os.path.basename(src_full.rstrip("\\/")))
+        out: List[FileDiff] = []
+        for dirpath, _dirs, files in os.walk(src_full):
+            for name in files:
+                f_src = os.path.join(dirpath, name)
+                f_dst = os.path.join(dst_full, os.path.relpath(f_src, src_full))
+                out.extend(diff_rename(f_src, f_dst, root=root).files)
+        if out:
+            return out
+    return list(diff_rename(src_full, dst_full, root=root).files)
+
+
 def parse_bash_file_ops(command: str, cwd: str) -> Optional[DiffReport]:
     """Inspect a Bash / PowerShell command for destructive file deletions, moves, or resets.
 
@@ -244,8 +262,7 @@ def parse_bash_file_ops(command: str, cwd: str) -> Optional[DiffReport]:
             if len(targets) >= 2:
                 src_full = _resolve_target(targets[0], root)
                 dst_full = _resolve_target(targets[-1], root)
-                rep = diff_rename(src_full, dst_full, root=root)
-                file_diffs.extend(rep.files)
+                file_diffs.extend(_rename_diffs(src_full, dst_full, root))
             continue
 
         # Destructive git commands
@@ -257,8 +274,7 @@ def parse_bash_file_ops(command: str, cwd: str) -> Optional[DiffReport]:
                 if len(targets) >= 2:
                     src_full = _resolve_target(targets[0], root)
                     dst_full = _resolve_target(targets[-1], root)
-                    rep = diff_rename(src_full, dst_full, root=root)
-                    file_diffs.extend(rep.files)
+                    file_diffs.extend(_rename_diffs(src_full, dst_full, root))
             elif sub == "rm":
                 targets = [a for a in sub_args if not a.startswith("-")]
                 for t in targets:
