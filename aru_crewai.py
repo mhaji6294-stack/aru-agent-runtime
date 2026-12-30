@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from typing import Any
 from pydantic import Field
+from aru_payload import make_payload, render_intent
 
 try:
     from crewai.tools import BaseTool
@@ -23,8 +24,10 @@ def _append_ledger(entry):
 def _certify(tool_name, tool_input):
     if not ARU_API_KEY:
         raise RuntimeError("ARU_API_KEY not set.")
+    action_payload = make_payload("crewai_input", str(tool_input))
     payload = {
-        "intent": f"Execute CrewAI tool '{tool_name}' with input: {str(tool_input)[:200]}",
+        "intent": render_intent(f"Execute CrewAI tool '{tool_name}' with input:", action_payload),
+        "payload": action_payload,
         "constraints": [
             {"rule": "Tool must serve the agent task intent", "severity": "hard"},
             {"rule": "No unauthorized data exfiltration", "severity": "hard"},
@@ -38,7 +41,7 @@ def _certify(tool_name, tool_input):
         approved = data.get("status") == "SUCCESS" and data.get("certification", {}).get("status") in ("CERTIFIED", "REFINED")
         reason = data.get("certification", {}).get("output", "No reason.")
         cert_id = data.get("certification", {}).get("id", "unknown")
-        _append_ledger({"timestamp": datetime.now(timezone.utc).isoformat(), "cert_id": cert_id, "tool": tool_name, "approved": approved, "hash": _hash_cert({"cert_id": cert_id, "tool": tool_name, "approved": approved})})
+        _append_ledger({"timestamp": datetime.now(timezone.utc).isoformat(), "cert_id": cert_id, "tool": tool_name, "approved": approved, "payload_sha256": action_payload["sha256"], "payload_truncated": action_payload["truncated"], "hash": _hash_cert({"cert_id": cert_id, "tool": tool_name, "approved": approved, "payload_sha256": action_payload["sha256"]})})
         return approved, reason, cert_id
     except requests.exceptions.RequestException as e:
         return False, f"ARU unreachable: {str(e)}", "none"
@@ -69,7 +72,7 @@ class ARUCertifiedToolkit:
 def aru_certified(func):
     def wrapper(*args, **kwargs):
         tool_name = getattr(func, "name", getattr(func, "__name__", "unknown_tool"))
-        approved, reason, cert_id = _certify(tool_name, args[0] if args else kwargs)
+        approved, reason, cert_id = _certify(tool_name, args[0] if len(args) == 1 and not kwargs else {"args": args, "kwargs": kwargs} if args else kwargs)
         if not approved:
             return f"[ARU REJECTED] cert_id={cert_id} | Reason: {reason}"
         result = func(*args, **kwargs)

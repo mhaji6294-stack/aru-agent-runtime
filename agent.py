@@ -29,11 +29,12 @@ def run(task):
             tool_results = []
             for block in response.content:
                 if block.type != "tool_use": continue
-                approved, reason = verify({"id": block.id, "name": block.name, "input": block.input})
+                call = {"id": block.id, "name": block.name, "input": block.input}
+                approved, reason = verify(call)
                 step = {"tool": block.name, "input": block.input, "approved": approved, "reason": reason}
                 if approved:
                     try:
-                        result = dispatch(block.name, block.input)
+                        result = dispatch(block.name, block.input, expected_sha256=call["approved_payload_sha256"])
                         step["result"] = result
                         tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": result})
                     except Exception as e:
