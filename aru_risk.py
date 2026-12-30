@@ -118,6 +118,37 @@ def _lines_with(pattern: re.Pattern, text: str) -> List[str]:
     return [ln for ln in text.splitlines() if pattern.search(ln)]
 
 
+_PATH_TOKEN = re.compile(r"""(?:[A-Za-z]:[\\/]|/(?:cygdrive/)?[A-Za-z]/|/)[^\s'"|;&)]*""")
+
+
+def _inside(path: str, workspace: str) -> bool:
+    p = path.replace("\\", "/")
+    m = re.match(r"^/(?:cygdrive/)?([A-Za-z])/(.*)$", p)
+    if m and os.name == "nt":
+        p = f"{m.group(1).upper()}:/{m.group(2)}"
+    w = os.path.abspath(workspace).replace("\\", "/").rstrip("/").lower()
+    p = os.path.abspath(p).replace("\\", "/").rstrip("/").lower()
+    return p == w or p.startswith(w + "/")
+
+
+def _delete_stays_in_workspace(line: str, workspace: Optional[str]) -> bool:
+    """True when every path on a delete line is inside the project workspace.
+
+    A project that lives under C:\\Users\\<name> is still the user's project;
+    deleting a folder inside it is not "deleting files in a user folder".
+    Lines with no explicit path, or with .., are not exempted.
+    """
+    if not workspace or _PARENT_PATH.search(line) or re.search(r"~|expanduser|Path\.home|USERPROFILE|\$HOME|\$env:USERPROFILE", line, re.IGNORECASE):
+        return False
+    tokens = _PATH_TOKEN.findall(line)
+    if not tokens:
+        return False
+    try:
+        return all(_inside(t, workspace) for t in tokens)
+    except (OSError, ValueError):
+        return False
+
+
 def scan_content(text: str, path: str = "", workspace: Optional[str] = None) -> RiskResult:
     """Scan code or text content for risky patterns."""
     findings: List[RiskFinding] = []
@@ -154,7 +185,7 @@ def scan_content(text: str, path: str = "", workspace: Optional[str] = None) -> 
 
     # 3. Deleting files outside the workspace or in user folders
     for ln in _lines_with(_DELETE_CALL, text):
-        if _USER_FOLDER.search(ln):
+        if _USER_FOLDER.search(ln) and not _delete_stays_in_workspace(ln, workspace):
             add("delete_user_folder", "block",
                 f"The code deletes files in a user folder (Documents, Desktop, home folder or similar): {ln.strip()[:160]}")
             break

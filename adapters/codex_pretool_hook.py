@@ -187,6 +187,10 @@ def main() -> int:
         )
 
         if not approved:
+            if details.get("outcome") == "local_flag":
+                # One short plain sentence that says what to do.
+                emit_pretool_decision("deny", reason)
+                return 0
             emit_pretool_decision("deny", f"ARU denied Codex {tool_name} [{details.get('outcome') or 'denied'}]: {reason}")
             return 0
 

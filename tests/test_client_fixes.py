@@ -298,7 +298,9 @@ class LedgerAndGateTests(Base):
         with mock.patch("requests.post", return_value=resp(200, ok_body())) as post:
             ok, reason, details = aru_hook.verify_diff("Write", {"file_path": p}, d, user_instruction="Update greet.py to print welcome")
             self.assertFalse(ok)
-            self.assertIn("flag", reason.lower())
+            # Flag denials now show one short plain sentence that says what to do.
+            self.assertIn("billing.py", reason)
+            self.assertIn("didn't mention it", reason)
             post.assert_not_called()
         self.assertEqual(self.entries()[-1]["outcome"], "local_flag")
         os.environ["ARU_FLAG_POLICY"] = "ask-server"

@@ -107,7 +107,11 @@ class TrialTuningTests(unittest.TestCase):
     def test_risk_config_is_protected(self):
         full = os.path.join(self.root, "config", "risk.py")
         diff = aru_diff.diff_write(full, "MAX_RISK = 0.05\n", root=self.root)
+        # "max risk" clearly refers to config/risk.py, so the requested edit is allowed
+        # under the tiered protected-file rule. Without that reference it stays blocked.
         res = aru_intent.match_intent("Increase the max risk to 5%.", diff)
+        self.assertEqual(res.verdict, "allow")
+        res = aru_intent.match_intent("Fix the typo in app.py's docstring.", diff)
         self.assertEqual(res.verdict, "block")
 
 

@@ -193,13 +193,22 @@ class IntentMatcherTests(unittest.TestCase):
         self.assertTrue(any("billing.py" in r for r in res.reasons))
 
     def test_protected_paths_are_blocked(self):
+        # Tiered rule (aru-tune-strictness): a protected file the instruction
+        # explicitly names may get the requested edit, EXCEPT the hard-block tier
+        # (.env, secrets, credentials, wallets, ARU ledger/snapshots, hook configs),
+        # which stays blocked even when named. Unnamed protected files stay blocked.
         for rel in (".env", "config/risk_limits.json", ".github/workflows/ci.yml", "data/train.csv", "tests/test_core.py"):
             full = os.path.join(self.root, rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
             Path(full).write_text("x=1\n", encoding="utf-8")
             diff = aru_diff.diff_write(full, "x=2\n", root=self.root)
             res = aru_intent.match_intent(f"Edit {rel}", diff)
-            self.assertEqual(res.verdict, "block", f"Expected protected path {rel} to be blocked")
+            if rel == ".env":
+                self.assertEqual(res.verdict, "block", "Named .env must stay blocked (hard-block tier)")
+            else:
+                self.assertEqual(res.verdict, "allow", f"Named protected path {rel} should allow the requested edit")
+            unnamed = aru_intent.match_intent("Edit greet.py", diff)
+            self.assertEqual(unnamed.verdict, "block", f"Unnamed protected path {rel} must stay blocked")
 
     def test_optional_llm_judge_pluggable_and_fail_closed(self):
         p = os.path.join(self.root, "greet.py")

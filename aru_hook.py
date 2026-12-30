@@ -211,7 +211,9 @@ def evaluate_server_response(http_status: int, data) -> dict:
         why.append("certification status is REFINED, which is not accepted as approval (set ARU_ACCEPT_REFINED=1 to accept it)")
     elif cert_u != "CERTIFIED":
         why.append(f"certification status is {cstatus}")
-    result["kind"] = "rejected"
+    # Not an explicit rejection (e.g. REFINED or PARTIAL). In advisory mode this
+    # is logged and a locally allowed action goes ahead; required mode denies it.
+    result["kind"] = "not_certified"
     result["reason"] = "ARU server did not certify the action: " + "; ".join(why) + "."
     if cert.get("output"):
         result["reason"] += " Server output: " + _short(cert["output"], 200)
@@ -269,6 +271,25 @@ def _combine_local(match_result, risk: Optional[RiskResult], ignore_missing_inst
     return verdict, reasons, (risk.to_dict() if risk is not None else None)
 
 
+def _workspace_of(diff_report) -> Optional[str]:
+    """Project root inferred from a diff: absolute path minus its relative path."""
+    if diff_report is None:
+        return None
+    for f in diff_report.files:
+        for st in (f.before, f.after):
+            if st is None or not st.path or not st.rel_path:
+                continue
+            ap = os.path.abspath(st.path)
+            rel = st.rel_path.replace("/", os.sep).replace("\\", os.sep)
+            if rel.startswith("..") or os.path.isabs(rel):
+                continue
+            if ap.lower().endswith(rel.lower()):
+                root = ap[: len(ap) - len(rel)].rstrip("\\/")
+                if root:
+                    return root
+    return None
+
+
 def _scan_diff_contents(diff_report, tool_input: dict) -> RiskResult:
     findings = []
     verdict = "allow"
@@ -284,8 +305,9 @@ def _scan_diff_contents(diff_report, tool_input: dict) -> RiskResult:
     cmd = tool_input.get("command") if isinstance(tool_input, dict) else None
     if isinstance(cmd, str) and cmd and not any(cmd in c for _, c in texts):
         texts.append(("command", cmd))
+    workspace = _workspace_of(diff_report)
     for p, content in texts:
-        r = scan_content(content, path=p)
+        r = scan_content(content, path=p, workspace=workspace)
         for fd in r.findings:
             findings.append(fd)
         if _RANK[r.verdict] > _RANK[verdict]:
@@ -371,7 +393,12 @@ def _gate(
 
     # 2. Local flag denies by default.
     if local_verdict == "flag" and fpol == "deny":
-        reason = "Flagged by local ARU checks (flags are denied by default): " + "; ".join(local_reasons)
+        hint = match_result.user_hint() if match_result is not None and hasattr(match_result, "user_hint") else ""
+        if hint and not (risk_dict and risk_dict.get("verdict") == "flag" and
+                         match_result is not None and match_result.verdict != "flag"):
+            reason = hint
+        else:
+            reason = "Flagged by local ARU checks (flags are denied by default): " + "; ".join(local_reasons)
         log("local_flag", False, reason, "local_flag")
         info["outcome"] = "local_flag"
         return False, reason, info
@@ -416,12 +443,15 @@ def _gate(
         info["outcome"] = "rejected"
         return False, server["reason"], info
 
-    # timeout, unreachable, server_error, no_api_key
-    outcome = kind if kind in ("timeout", "unreachable") else "server_error"
+    # timeout, unreachable, server_error, no_api_key, not_certified (REFINED / PARTIAL)
+    outcome = kind if kind in ("timeout", "unreachable", "not_certified") else "server_error"
     if kind == "no_api_key":
         outcome = "no_api_key"
     if mode == "advisory" and local_verdict == "allow":
-        reason = f"Approved by local ARU checks; ARU server unavailable in advisory mode: {server['reason']}"
+        if kind == "not_certified":
+            reason = f"Approved by local ARU checks; ARU server gave no explicit rejection in advisory mode: {server['reason']}"
+        else:
+            reason = f"Approved by local ARU checks; ARU server unavailable in advisory mode: {server['reason']}"
         log(outcome, True, reason, server.get("cert_id") or f"aru_{kind}", server)
         info["outcome"] = outcome
         return True, reason, info
