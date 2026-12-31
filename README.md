@@ -63,3 +63,7 @@ python -B -m unittest discover -s tests -v
 ```
 
 Built on [ARU](https://aru-runtime.com) by [@Mhaji62](https://x.com/Mhaji62)
+
+## License
+
+Apache License 2.0, see LICENSE.
